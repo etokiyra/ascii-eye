@@ -12,7 +12,6 @@ use crate::font::{ColoredTile, MonoFont};
 pub const TITLE: &str = "ASCII EYE // IT SEES YOU";
 pub const DEFAULT_WIDTH: u32 = 1120;
 pub const DEFAULT_HEIGHT: u32 = 720;
-pub const FPS_LIMIT: u32 = 60;
 
 pub const EYE_ASPECT: f32 = 1.90;
 pub const B_HALF: f32 = 1.0 / EYE_ASPECT;

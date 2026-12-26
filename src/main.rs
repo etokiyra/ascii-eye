@@ -1,7 +1,7 @@
 //! ascii-eye — a single-binary blood-red ASCII eye for Linux.
 //!
-//!   ascii-eye                 standalone resizable SDL2 window
-//!   ascii-eye --wallpaper     Hyprland layer-shell wallpaper (background layer)
+//!   ascii-eye                 standalone resizable SDL2 window (uncapped FPS)
+//!   ascii-eye --wallpaper     Hyprland layer-shell wallpaper (hard 60 FPS cap)
 //!   ascii-eye --selftest      headless logic/render checks
 //!   ascii-eye --snapshot PPM  render one still for previews (normal|bloodshot|closed)
 
@@ -24,8 +24,8 @@ fn usage() -> &'static str {
     "ASCII EYE // IT SEES YOU\n\
      \n\
      USAGE:\n\
-     \x20 ascii-eye                     open the resizable eye window\n\
-     \x20 ascii-eye --wallpaper         run as a Hyprland background-layer wallpaper\n\
+     \x20 ascii-eye                     open the resizable uncapped window (FPS top-right)\n\
+     \x20 ascii-eye --wallpaper         run as a Hyprland background-layer wallpaper (60 FPS cap)\n\
      \x20 ascii-eye --selftest          headless render/simulation checks\n\
      \x20 ascii-eye --snapshot FILE.ppm [--state normal|bloodshot|closed] [--size WxH]\n\
      \x20 ascii-eye --version | --help\n\
@@ -33,7 +33,7 @@ fn usage() -> &'static str {
      WINDOW CONTROLS:\n\
      \x20 move mouse      eye follows the pointer across the desktop where available\n\
      \x20 left click eye  snap shut, reopen wide and bloodshot\n\
-     \x20 F               toggle FPS counter\n\
+     \x20 F               toggle the top-right FPS counter (on by default)\n\
      \x20 F11             toggle fullscreen\n\
      \x20 Esc             quit\n"
 }

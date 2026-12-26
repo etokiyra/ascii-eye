@@ -1,6 +1,5 @@
 //! Standalone resizable SDL2 window.
 
-use std::thread;
 use std::time::{Duration, Instant};
 
 use sdl2::event::Event;
@@ -10,47 +9,10 @@ use sdl2::pixels::PixelFormatEnum;
 use sdl2::video::{FullscreenType, Window};
 
 use crate::eye::{
-    self, EyeLayout, EyeSim, GlyphAtlas, Palette, DEFAULT_HEIGHT, DEFAULT_WIDTH, FPS_LIMIT, TITLE,
+    self, EyeLayout, EyeSim, GlyphAtlas, Palette, DEFAULT_HEIGHT, DEFAULT_WIDTH, TITLE,
 };
 use crate::font::{hud_font, ColoredTile, Raster};
 use crate::pointer::WindowPointer;
-
-struct FrameLimiter {
-    period: Duration,
-    last_start: Option<Instant>,
-    deadline: Instant,
-}
-
-impl FrameLimiter {
-    fn new(fps: f64) -> Self {
-        Self {
-            period: Duration::from_secs_f64(1.0 / fps),
-            last_start: None,
-            deadline: Instant::now(),
-        }
-    }
-
-    fn start(&mut self) -> f32 {
-        let now = Instant::now();
-        let dt = match self.last_start {
-            Some(prev) => now.duration_since(prev).as_secs_f32(),
-            None => self.period.as_secs_f32(),
-        };
-        self.last_start = Some(now);
-        self.deadline = now + self.period;
-        dt
-    }
-
-    fn wait(&self) {
-        loop {
-            let now = Instant::now();
-            if now >= self.deadline {
-                return;
-            }
-            thread::sleep(self.deadline - now);
-        }
-    }
-}
 
 fn blit_text(
     buf: &mut [u32],
@@ -141,9 +103,9 @@ impl Hud {
         }
     }
 
-    fn update_fps(&mut self, fps_smooth: f32, now: Instant) {
+    fn update_fps(&mut self, fps: f32, now: Instant) {
         if now >= self.fps_next_update {
-            self.fps_text = format!("FPS {:5.1}", fps_smooth);
+            self.fps_text = format!("FPS {:5.1}", fps);
             self.fps_tile = Some(self.font.render_text(&self.fps_text, 0xD0C6AA));
             self.fps_next_update = now + Duration::from_millis(120);
         }
@@ -156,7 +118,8 @@ impl Hud {
         let my = self.margin_y;
         if show_fps {
             if let Some(tile) = &self.fps_tile {
-                blit_text(buf, stride, w, h, tile, mx, my);
+                let x = w - mx - tile.w as i32;
+                blit_text(buf, stride, w, h, tile, x, my);
             }
         }
         let controls_y = h - my - self.controls.h as i32;
@@ -183,14 +146,14 @@ fn rebuild(
     height: u32,
     palette: &Palette,
     pointer: &WindowPointer,
-    fps_smooth: f32,
+    fps: f32,
 ) -> Result<(EyeLayout, GlyphAtlas, Vec<u32>, Hud), String> {
     let layout = EyeLayout::new(width, height, 1.0, palette);
     let atlas = GlyphAtlas::new(&layout.font, palette);
     let pixels = vec![0u32; width as usize * height as usize];
     let mut hud = Hud::new(width, height, pointer.mode_label, pointer.notice);
-    if fps_smooth > 0.0 {
-        hud.fps_text = format!("FPS {:5.1}", fps_smooth);
+    if fps > 0.0 {
+        hud.fps_text = format!("FPS {:5.1}", fps);
         hud.fps_tile = Some(hud.font.render_text(&hud.fps_text, 0xD0C6AA));
     }
     Ok((layout, atlas, pixels, hud))
@@ -229,11 +192,18 @@ pub fn run_window() -> Result<(), String> {
 
     let mut event_pump = sdl.event_pump().map_err(|e| format!("SDL events: {e}"))?;
     let mut running = true;
-    let mut show_fps = false;
+    // Window mode is deliberately uncapped; the wallpaper mode in
+    // wallpaper.rs keeps its hard 60 FPS ceiling.  The counter sits top-right
+    // and is on by default so the uncapped rate is visible immediately.
+    let mut show_fps = true;
     let mut fullscreen = false;
     let mut windowed_size = (out_w, out_h);
-    let mut fps_smooth = 0.0f32;
-    let mut limiter = FrameLimiter::new(FPS_LIMIT as f64);
+    // FPS is averaged over 250 ms windows (frames / wall time), so jittery
+    // uncapped frame pacing does not inflate the displayed number.
+    let mut fps_value = 0.0f32;
+    let mut fps_window_start = Instant::now();
+    let mut fps_window_frames = 0u32;
+    let mut last_frame_start = Instant::now();
     let debug = std::env::var("ASCII_EYE_FPS_DEBUG")
         .map(|v| !v.is_empty() && v != "0")
         .unwrap_or(false);
@@ -242,7 +212,9 @@ pub fn run_window() -> Result<(), String> {
     let mut stat_eye = 0.0f64;
 
     while running {
-        let dt = limiter.start();
+        let frame_start = Instant::now();
+        let dt = frame_start.duration_since(last_frame_start).as_secs_f32();
+        last_frame_start = frame_start;
 
         for event in event_pump.poll_iter() {
             match event {
@@ -295,7 +267,7 @@ pub fn run_window() -> Result<(), String> {
             if size != (out_w, out_h) {
                 out_w = size.0;
                 out_h = size.1;
-                let (nl, na, np, nh) = rebuild(out_w, out_h, &palette, &pointer, fps_smooth)?;
+                let (nl, na, np, nh) = rebuild(out_w, out_h, &palette, &pointer, fps_value)?;
                 layout = nl;
                 atlas = na;
                 pixels = np;
@@ -317,15 +289,14 @@ pub fn run_window() -> Result<(), String> {
         pixels.fill(0);
         eye::draw_eye(&mut pixels, out_w as usize, &layout, &atlas, &palette, &sim);
 
-        if dt > 0.0005 {
-            let fps = 1.0 / dt;
-            if fps_smooth <= 0.0 {
-                fps_smooth = fps;
-            } else {
-                fps_smooth += (fps - fps_smooth) * 0.12;
-            }
+        fps_window_frames += 1;
+        let fps_elapsed = fps_window_start.elapsed();
+        if fps_elapsed >= Duration::from_millis(250) {
+            fps_value = fps_window_frames as f32 / fps_elapsed.as_secs_f32();
+            fps_window_frames = 0;
+            fps_window_start = Instant::now();
         }
-        hud.update_fps(fps_smooth, Instant::now());
+        hud.update_fps(fps_value, Instant::now());
         hud.draw(&mut pixels, out_w as usize, show_fps);
         stat_eye += t_eye.elapsed().as_secs_f64();
         stat_frames += 1;
@@ -344,18 +315,17 @@ pub fn run_window() -> Result<(), String> {
         if debug && stat_start.elapsed() >= Duration::from_secs(5) {
             let elapsed = stat_start.elapsed().as_secs_f64();
             eprintln!(
-                "[ascii-eye] frames={:.2}/s eye_draw={:.2}ms window={}x{} smooth_fps={:.1}",
+                "[ascii-eye] frames={:.2}/s eye_draw={:.2}ms window={}x{} fps={:.1}",
                 stat_frames as f64 / elapsed,
                 1000.0 * stat_eye / stat_frames.max(1) as f64,
                 out_w,
                 out_h,
-                fps_smooth
+                fps_value
             );
             stat_start = Instant::now();
             stat_frames = 0;
             stat_eye = 0.0;
         }
-        limiter.wait();
     }
     let _ = (layout, atlas, hud);
     Ok(())

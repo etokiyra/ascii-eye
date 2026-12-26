@@ -17,7 +17,7 @@ A large, uneasy ASCII eye for Linux, now rewritten in **Rust as one self-contain
 - If the pointer stays still for 2.7 seconds, the eye slowly turns to stare straight at you.
 - Clicking the eye in window mode snaps it shut, holds it closed, then reopens it wide (1.21×) and bloodshot.
 - **Global pointer tracking:** X11 `XQueryPointer` on X11, `hyprctl cursorpos` on Hyprland. Other Wayland compositors fall back to window-local tracking and show a notice saying so.
-- **Hard 60 FPS ceiling:** deadline-based frame limiter in window mode, 59.95 FPS publish ceiling + compositor vsync in wallpaper mode. No busy-waiting.
+- **Uncapped window, capped wallpaper:** `./ascii-eye` runs its window loop without a frame limiter and shows a top-right FPS counter (on by default, `F` toggles it). `./ascii-eye --wallpaper` keeps the hard 60 FPS ceiling (59.95 FPS publish pacing + compositor vsync). No busy-waiting in either mode.
 - **One binary:** the eye engine, embedded Liberation fonts, SDL2 window frontend and the wallpaper layer-shell helper are all inside `ascii-eye` (about 1.6 MB). Nothing in the hot path is interpreted or Python.
 - **No orange:** the eye, veins, lids and highlight halo stay in the red / crimson / maroon family; the sclera is cold, sickly bone-white with a rose flush.
 
@@ -27,11 +27,11 @@ The Rust rewrite replaces per-cell Python blits with direct `u32` framebuffer wr
 
 | Mode | Result | Eye draw time |
 | --- | --- | --- |
-| Window, Hyprland | 59.4–59.6 FPS, frame limiter never above 60 | ~0.9–1.0 ms per 1120×720 frame |
-| Window, X11 (Xvfb) | 59.3 FPS, limiter never above 60 | ~0.9 ms per 1120×720 frame |
-| Wallpaper, 1920×1080 | ≈59.0 FPS steady (pacing 59.95) | ~4.0–4.5 ms per frame, zero-copy shared memory |
+| Window, Hyprland (uncapped) | ~200–215 FPS measured; top-right counter reads the 250 ms wall-clock average | ~1.5–1.7 ms per 1120×720 frame |
+| Window, X11 (Xvfb, uncapped) | ~116–118 FPS (software display path) | ~1.3 ms per 1120×720 frame |
+| Wallpaper, 1920×1080 (capped) | ≈59.0 FPS steady (pacing 59.95, hard 60 ceiling) | ~4.0–4.5 ms per frame, zero-copy shared memory |
 
-The legacy Python implementation measured 6–10 ms of eye drawing and ran through SDL/pygame + Python; it is kept in the repo for reference and as a fallback, but the Rust binary is the primary implementation.
+Window mode is deliberately uncapped now, so its frame rate depends on the compositor, display and GPU upload path; the wallpaper renderer remains capped below 60 FPS. The legacy Python implementation measured 6–10 ms of eye drawing and ran through SDL/pygame + Python; it is kept in the repo for reference and as a fallback, but the Rust binary is the primary implementation.
 
 ## Requirements
 
@@ -70,7 +70,7 @@ cd ascii-eye
 | --- | --- |
 | Move the mouse | The eye follows the pointer across the desktop where a global backend is available. |
 | Left-click inside the eye | Snap shut, hold, reopen wide and bloodshot. |
-| `F` | Toggle the FPS counter. |
+| `F` | Toggle the top-right FPS counter (visible by default). |
 | `F11` | Toggle fullscreen. |
 | `Esc` | Quit. |
 | Resize the window | The ASCII grid rescales and the glyph atlas is cached by `(character, colour)`. |
@@ -184,7 +184,7 @@ build.sh                              cargo build --release + copy to ./ascii-ey
 src/main.rs                           CLI, --selftest, --snapshot
 src/eye.rs                            palette, veins, layout, simulation, renderer
 src/font.rs                           embedded Liberation font rasterizer + glyph tiles
-src/window.rs                         SDL2 window, HUD, hard 60 FPS limiter
+src/window.rs                         SDL2 window (uncapped), HUD + top-right FPS counter
 src/pointer.rs                        Hyprland / X11 global pointer pollers + pause watcher
 src/wallpaper.rs                      layer-shell wallpaper renderer using the embedded helper
 layerhost.c                           tiny wlr-layer-shell shared-memory helper (C)
@@ -224,7 +224,7 @@ The legacy Python smoke suite still passes too:
 
 - Rust 1.100.0, Cargo 1.100.0, SDL2 2.32.76, gcc 16.2.1, Hyprland 0.57.2, Quickshell end-4 (`qs -c ii`)
 - eDP-1 at 1920×1080, 60.02 Hz, scale 1; binary `ascii-eye` 0.2.0, ~1.6 MB
-- `--selftest` passes; window mode tested live on Hyprland (pointer = Hyprland global) and under Xvfb (pointer = X11 global); wallpaper mode tested live with `ascii-eye:wallpaper` at 1920×1080 on the background layer
+- `--selftest` passes. Uncapped window mode tested live on Hyprland (pointer = Hyprland global): 197–216 FPS over 5 s windows, ~1.5 ms eye draw, top-right counter averaged 250 ms windows; under Xvfb (pointer = X11 global): ~116–118 FPS, ~1.3 ms draw. Wallpaper mode tested live with `ascii-eye:wallpaper` at 1920×1080 on the background layer and re-checked after the window uncap: 58.6 FPS steady, still below its 60 FPS ceiling.
 - `py_compile`/`ruff --select F,E9` still clean for the Python helper/legacy files; `cargo build --release` warning-free
 - The fullscreen-pause logic is covered by synthetic Hyprland-data tests and mirrors the Python implementation; it has not been hand-verified against a real fullscreen game/video window.
 
@@ -234,7 +234,7 @@ The legacy Python smoke suite still passes too:
 - Pointer mapping in wallpaper mode assumes scale-1 logical coordinates. Mixed-DPI multi-monitor setups are not verified yet.
 - The wallpaper does not receive mouse clicks; only window mode has the click reaction.
 - The binary links dynamically to the system SDL2 and libc; it is one executable file, not a static musl build. `--wallpaper` additionally extracts its embedded helper to `$XDG_RUNTIME_DIR` because a layer-shell client needs a separate Wayland connection per process.
-- The eye is software-rendered into a framebuffer; GPU use is limited to presenting the window texture or compositing the wallpaper surface, and frame output is capped below 60 FPS.
+- The eye is software-rendered into a framebuffer; GPU use is limited to presenting the window texture or compositing the wallpaper surface. Window mode is uncapped and can use noticeable CPU/GPU while it runs; wallpaper mode stays capped below 60 FPS and pauses under fullscreen windows.
 
 ## Uninstall / revert
 
