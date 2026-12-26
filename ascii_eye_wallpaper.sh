@@ -6,6 +6,12 @@ set -u
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PY="$DIR/.venv/bin/python"
 SCRIPT="$DIR/ascii_eye_wallpaper.py"
+BIN=""
+if [ -x "$DIR/ascii-eye" ]; then
+    BIN="$DIR/ascii-eye"
+elif [ -x "$DIR/target/release/ascii-eye" ]; then
+    BIN="$DIR/target/release/ascii-eye"
+fi
 LOG_DIR="${XDG_STATE_HOME:-$HOME/.local/state}/ascii_eye"
 RUNTIME="${XDG_RUNTIME_DIR:-/tmp}"
 PIDFILE="$RUNTIME/ascii_eye_wallpaper.pid"
@@ -49,21 +55,31 @@ start_wallpaper() {
     # Free the background layer from the video wallpaper and stale state.
     pkill -x mpvpaper 2>/dev/null || true
     pkill -x layerhost 2>/dev/null || true
-    rm -f "$RUNTIME"/ascii_eye_wallpaper_*.shm
+    pkill -f '[a]scii-eye-layerhost-' 2>/dev/null || true
+    rm -f "$RUNTIME"/ascii_eye_wallpaper_*.shm "$RUNTIME"/ascii-eye-rust-*.shm
+    rm -f "$RUNTIME"/ascii-eye-layerhost-* 2>/dev/null || true
     ensure_transparent_shell_background
-    if [ ! -x "$PY" ] || [ ! -f "$SCRIPT" ]; then
-        echo "ascii-eye wallpaper: missing $PY or $SCRIPT" >&2
-        return 1
-    fi
-    if [ ! -x "$DIR/layerhost" ]; then
-        echo "ascii-eye wallpaper: layerhost missing, building it..." >&2
-        "$DIR/build_layerhost.sh" || return 1
+    if [ -z "$BIN" ]; then
+        # Legacy Python renderer fallback (only used when the Rust binary has
+        # not been built yet).
+        if [ ! -x "$PY" ] || [ ! -f "$SCRIPT" ]; then
+            echo "ascii-eye wallpaper: no binary found (run ./build.sh) and Python fallback is missing" >&2
+            return 1
+        fi
+        if [ ! -x "$DIR/layerhost" ]; then
+            echo "ascii-eye wallpaper: layerhost missing, building it..." >&2
+            "$DIR/build_layerhost.sh" || return 1
+        fi
     fi
     # Keep the log bounded without losing the last run.
     if [ -f "$LOG" ] && [ "$(wc -c < "$LOG" 2>/dev/null || echo 0)" -gt 524288 ]; then
         tail -c 131072 "$LOG" > "$LOG.tmp" && mv "$LOG.tmp" "$LOG"
     fi
-    nohup "$PY" "$SCRIPT" >> "$LOG" 2>&1 &
+    if [ -n "$BIN" ]; then
+        nohup "$BIN" --wallpaper >> "$LOG" 2>&1 &
+    else
+        nohup "$PY" "$SCRIPT" >> "$LOG" 2>&1 &
+    fi
     pid=$!
     echo "$pid" > "$PIDFILE"
     sleep 0.5
@@ -95,8 +111,10 @@ stop_wallpaper() {
     else
         echo "ascii-eye wallpaper not running"
     fi
-    rm -f "$PIDFILE" "$RUNTIME"/ascii_eye_wallpaper_*.shm
+    rm -f "$PIDFILE" "$RUNTIME"/ascii_eye_wallpaper_*.shm "$RUNTIME"/ascii-eye-rust-*.shm
+    rm -f "$RUNTIME"/ascii-eye-layerhost-* 2>/dev/null || true
     pkill -x layerhost 2>/dev/null || true
+    pkill -f '[a]scii-eye-layerhost-' 2>/dev/null || true
 }
 
 status_wallpaper() {

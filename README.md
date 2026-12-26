@@ -1,6 +1,6 @@
 # ASCII Eye
 
-A large, uneasy ASCII eye for Linux. It lives in its own resizable pygame-ce window, or as an interactive **Hyprland wallpaper** on the Wayland background layer. The same palette can theme an [end-4 / illogical-impulse](https://github.com/end-4/dots-hyprland) desktop in arterial blood red.
+A large, uneasy ASCII eye for Linux, now rewritten in **Rust as one self-contained executable**. It runs as a resizable desktop window or as an interactive **Hyprland wallpaper** on the Wayland background layer. The same palette can theme an [end-4 / illogical-impulse](https://github.com/end-4/dots-hyprland) desktop in arterial blood red.
 
 ![ASCII Eye preview](assets/preview.png)
 
@@ -10,52 +10,59 @@ A large, uneasy ASCII eye for Linux. It lives in its own resizable pygame-ce win
 
 ## Highlights
 
-- Almond-shaped lids, a textured blood-red iris, a dilating slit pupil, a wet corneal highlight and branching procedural veins — all drawn live as a grid of monospace characters.
+- Almond-shaped lids, a textured blood-red iris, a dilating slit pupil, a wet corneal highlight and branching procedural veins — drawn live as a grid of monospace characters.
 - Gaze follows the cursor with easing and a slight lag; the iris foreshortens when looking sideways.
-- The pupil dilates as the cursor approaches and contracts as it flees.
+- Pupil dilates as the cursor approaches and contracts as it flees.
 - Irregular blinking, double blinks, tiny involuntary gaze and eyelid twitches.
 - If the pointer stays still for 2.7 seconds, the eye slowly turns to stare straight at you.
 - Clicking the eye in window mode snaps it shut, holds it closed, then reopens it wide (1.21×) and bloodshot.
 - **Global pointer tracking:** X11 `XQueryPointer` on X11, `hyprctl cursorpos` on Hyprland. Other Wayland compositors fall back to window-local tracking and show a notice saying so.
-- **Hard 60 FPS ceiling:** all glyphs are pre-rendered and cached by `(character, colour)`; window mode uses a deadline-based limiter with no catch-up bursts, and wallpaper mode publishes at most every 1/59.95 s and commits on compositor vsync.
+- **Hard 60 FPS ceiling:** deadline-based frame limiter in window mode, 59.95 FPS publish ceiling + compositor vsync in wallpaper mode. No busy-waiting.
+- **One binary:** the eye engine, embedded Liberation fonts, SDL2 window frontend and the wallpaper layer-shell helper are all inside `ascii-eye` (about 1.6 MB). Nothing in the hot path is interpreted or Python.
 - **No orange:** the eye, veins, lids and highlight halo stay in the red / crimson / maroon family; the sclera is cold, sickly bone-white with a rose flush.
+
+## Performance
+
+The Rust rewrite replaces per-cell Python blits with direct `u32` framebuffer writes and pre-rendered `(character, colour)` glyph tiles copied straight into the frame buffer. On the development machine (eDP-1 1920×1080 @ 60.02 Hz, Hyprland 0.57.2, Rust 1.100):
+
+| Mode | Result | Eye draw time |
+| --- | --- | --- |
+| Window, Hyprland | 59.4–59.6 FPS, frame limiter never above 60 | ~0.9–1.0 ms per 1120×720 frame |
+| Window, X11 (Xvfb) | 59.3 FPS, limiter never above 60 | ~0.9 ms per 1120×720 frame |
+| Wallpaper, 1920×1080 | ≈59.0 FPS steady (pacing 59.95) | ~4.0–4.5 ms per frame, zero-copy shared memory |
+
+The legacy Python implementation measured 6–10 ms of eye drawing and ran through SDL/pygame + Python; it is kept in the repo for reference and as a fallback, but the Rust binary is the primary implementation.
 
 ## Requirements
 
 | What | Needs |
 | --- | --- |
-| Window mode | Linux, Python 3.10+, `pygame-ce 2.x` (tested with 2.5.9). X11 global tracking uses `libX11.so.6`; Hyprland global tracking uses `hyprctl`. |
-| Wallpaper mode | Hyprland, a clone of this repo with a project `.venv` (see below), plus the native helper dependencies: `gcc`, `pkg-config`/`pkgconf`, `wayland-client` headers, `wayland-scanner`, `wayland-protocols` and `jq`. |
-| Theme (optional) | An end-4 / illogical-impulse Quickshell setup (`qs -c ii`), `matugen` 4.x, `jq`, `gsettings` and the end-4 scripts under `~/.config/quickshell/ii/scripts/colors/`. Qt/KDE theming is skipped with `--skip-kde`. |
+| Build | Stable Rust toolchain (tested 1.100, edition 2021), Cargo, `pkg-config`, SDL2 development files. For the embedded wallpaper helper: `gcc`, `wayland-scanner`, `wayland-client` headers and `wayland-protocols` at build time (if absent, the build still succeeds and window mode works; `--wallpaper` then needs a separate `./layerhost` binary). |
+| Window runtime | Linux with SDL2 (Wayland or X11/XWayland); `libX11` for X11 global tracking; `hyprctl` on Hyprland. |
+| Wallpaper runtime | Hyprland and `jq` for the launcher. |
+| Optional end-4 theme | An end-4 / illogical-impulse Quickshell setup (`qs -c ii`), `matugen` 4.x, `jq`, `gsettings`, and end-4's scripts under `~/.config/quickshell/ii/scripts/colors/` (Python `uv` + its venv are only needed for this optional helper). |
 
 On Arch-based systems (Arch, Artix, CachyOS, …):
 
 ```bash
-sudo pacman -S --needed python uv gcc pkgconf wayland wayland-protocols jq libx11
+sudo pacman -S --needed rust cargo sdl2 pkgconf gcc wayland wayland-protocols jq libx11
+# only for the optional end-4 theme applier:
+sudo pacman -S --needed python uv
 ```
 
-`uv` is only used to create the project virtualenv; `python3 -m venv` + `pip` works too.
+No Rust toolchain? `rustup` works as well; any recent stable Rust is fine.
 
-## Install and run the window eye
+## Build and run the eye binary
 
 ```bash
 git clone https://github.com/etokiyra/ascii-eye.git
 cd ascii-eye
 
-uv venv .venv
-uv pip install --python .venv/bin/python pygame-ce
-
-.venv/bin/python ascii_eye.py
+./build.sh
+./ascii-eye
 ```
 
-Without `uv`:
-
-```bash
-python3 -m venv .venv
-. .venv/bin/activate
-pip install pygame-ce
-python ascii_eye.py
-```
+`./build.sh` runs `cargo build --release` and copies the single executable to `./ascii-eye`. You can also call `cargo build --release` directly; the binary is then at `target/release/ascii-eye`.
 
 ### Controls
 
@@ -66,57 +73,63 @@ python ascii_eye.py
 | `F` | Toggle the FPS counter. |
 | `F11` | Toggle fullscreen. |
 | `Esc` | Quit. |
-| Resize the window | The ASCII grid rescales and the glyph atlas is reused when the cell size is unchanged. |
+| Resize the window | The ASCII grid rescales and the glyph atlas is cached by `(character, colour)`. |
 
-On Hyprland, the window follows your compositor rules and may open tiled or floating; the layout adapts to whatever geometry it gets. On a tiling compositor, float it (or add a window rule) if you want a wide window.
+On Hyprland, the window follows your compositor rules and may open tiled or floating; the layout adapts to whatever geometry it gets. Float it (or add a window rule) if you want a wide window.
+
+Useful extra modes:
+
+```bash
+./ascii-eye --selftest                      # headless palette, render, simulation checks
+./ascii-eye --snapshot eye.ppm --state normal --size 1280x800
+./ascii-eye --snapshot eye.ppm --state bloodshot
+./ascii-eye --snapshot eye.ppm --state closed
+ASCII_EYE_FPS_DEBUG=1 ./ascii-eye           # per-5s FPS / eye-draw stats on stderr
+./ascii-eye --help
+```
+
+`--snapshot` writes a plain PPM image (no SDL window needed).
 
 ## Interactive wallpaper on Hyprland
 
-The wallpaper is a real layer-shell background client: `ascii_eye_wallpaper.py` renders each frame off-screen with the same eye engine and writes it directly into a triple-buffered shared-memory file. The tiny compiled helper `layerhost` owns the Wayland connection and commits the newest buffer on `wl_surface.frame` callbacks as namespace `ascii-eye:wallpaper` on the background layer. There is no GTK/Qt scene graph, no compositor-side pixel copy and no busy-waiting.
+The same binary has a native wallpaper mode:
 
-1. **Install and build:**
+```bash
+./ascii-eye --wallpaper
+```
 
-   ```bash
-   cd ascii-eye
-   uv venv .venv
-   uv pip install --python .venv/bin/python pygame-ce
-   ./build_layerhost.sh          # generates the wlroots/xdg protocol files and compiles layerhost
-   ```
+It renders each frame off-screen with the same eye engine, writes it zero-copy into a triple-buffered shared-memory slot and publishes it through `layerhost` on the background layer as namespace `ascii-eye:wallpaper`. `layerhost` is the small C/wlroots helper (`layerhost.c`) compiled by `build.rs` and **embedded inside the binary**; at runtime it is written to `$XDG_RUNTIME_DIR/ascii-eye-layerhost-<pid>` and spawned once per monitor. There is no Python, no GTK/Qt scene graph and no compositor-side copy in the hot path.
 
-2. **Start it:**
+### Start, control, autostart
 
-   ```bash
-   ./ascii_eye_wallpaper.sh start
-   ./ascii_eye_wallpaper.sh status
-   ```
+`./ascii_eye_wallpaper.sh` is the small process manager for the wallpaper (it prefers the Rust binary and falls back to the legacy Python renderer if no binary was built):
 
-   `start` stops any running `mpvpaper` video wallpaper, clears stale helper/shm state, makes sure end-4's Quickshell background points at the transparent placeholder, and launches the daemon. Logs go to `~/.local/state/ascii_eye/wallpaper.log`.
+```bash
+./build.sh                       # build ./ascii-eye (embeds layerhost)
+./ascii_eye_wallpaper.sh start
+./ascii_eye_wallpaper.sh status
+./ascii_eye_wallpaper.sh restart
+./ascii_eye_wallpaper.sh stop
+./ascii_eye_wallpaper.sh toggle
+ASCII_EYE_WALLPAPER_DEBUG=1 ./ascii_eye_wallpaper.sh restart   # per-5s stats in wallpaper.log
+```
 
-3. **Control it:**
+`start` stops any running `mpvpaper` video wallpaper (immediately and again 1.5 s later to beat end-4's login restore script), clears stale helper/shm state, points end-4's Quickshell background at the transparent placeholder when that config exists, and launches the daemon. Logs go to `~/.local/state/ascii_eye/wallpaper.log`.
 
-   ```bash
-   ./ascii_eye_wallpaper.sh restart
-   ./ascii_eye_wallpaper.sh stop
-   ./ascii_eye_wallpaper.sh toggle
-   ASCII_EYE_WALLPAPER_DEBUG=1 ./ascii_eye_wallpaper.sh restart   # per-5s FPS / draw stats in the log
-   ```
+**Autostart** — add this inside `hl.on("hyprland.start", function () ... end)` in `~/.config/hypr/custom/execs.lua` (adjust the path if you cloned elsewhere):
 
-4. **Optional autostart** — add this inside `hl.on("hyprland.start", function () ... end)` in `~/.config/hypr/custom/execs.lua` (adjust the path if you cloned elsewhere):
-
-   ```lua
-   hl.exec_cmd("$HOME/ascii-eye/ascii_eye_wallpaper.sh start >/dev/null 2>&1")
-   ```
-
-   At login the end-4 video restore script may still spawn `mpvpaper`; the launcher kills it once immediately and once again 1.5 s later, then leaves the eye running.
+```lua
+hl.exec_cmd("$HOME/ascii-eye/ascii_eye_wallpaper.sh start >/dev/null 2>&1")
+```
 
 ### How the wallpaper behaves
 
-- The eye follows the global pointer through an adaptive background `hyprctl cursorpos` poller (about 29 Hz while moving, about 13 Hz while still). The spring simulation smooths between samples.
-- **60 FPS ceiling:** the render loop waits for each commit acknowledgement, renders the next frame, then publishes no faster than 59.95 FPS. The helper only commits on compositor frame callbacks. On the tested 60.02 Hz panel this settled around 59.3 FPS with ~8–11 ms of eye drawing per 1080p frame; it never runs uncapped.
+- The eye follows the global pointer through an adaptive background `hyprctl cursorpos` poller (about 29 Hz while moving, about 13 Hz while still); the spring simulation smooths between samples.
+- **60 FPS ceiling:** the render loop waits for each commit acknowledgement, renders the next frame, then publishes no faster than 59.95 FPS. The helper only commits on compositor frame callbacks. On the tested 60.02 Hz panel this settled at ≈59.0 FPS; it never runs uncapped.
 - **Power saving:** when a monitor's active workspace has a fullscreen window (`hyprctl workspaces -j` reports `hasfullscreen: true`), that monitor's surface stops publishing entirely until fullscreen ends. No frames are committed while paused.
 - **Pointer clicks** are not delivered to the wallpaper layer — normal windows always sit above it. The wallpaper reacts to gaze, blinking, twitching, pupil dilation and the idle stare; the click-to-slam-shut reaction is a window-mode feature.
-- **Multi-monitor:** one surface thread and one `layerhost` per Hyprland monitor. Pointer-to-monitor mapping assumes scale-1 logical coordinates, which is the tested 1920×1080 setup; mixed-DPI setups are not yet verified.
-- Without end-4, simply run the launcher. It only edits `~/.config/illogical-impulse/config.json` when that file exists, so the eye can still sit on the background layer of a plain Hyprland session (remove other wallpapers if they cover it).
+- **Multi-monitor:** one surface thread and one embedded helper per Hyprland monitor. Pointer-to-monitor mapping assumes scale-1 logical coordinates, which is the tested 1920×1080 setup; mixed-DPI setups are not yet verified.
+- Without end-4, simply run `./ascii-eye --wallpaper` (or the launcher). The launcher only edits `~/.config/illogical-impulse/config.json` when that file exists, so the eye can still sit on the background layer of a plain Hyprland session (remove other wallpapers if they cover it).
 
 ### Files the wallpaper touches
 
@@ -124,7 +137,8 @@ The wallpaper is a real layer-shell background client: `ascii_eye_wallpaper.py` 
 | --- | --- |
 | `~/.local/state/ascii_eye/wallpaper.log` | daemon + helper log |
 | `$XDG_RUNTIME_DIR/ascii_eye_wallpaper.pid` | pid file (runtime dir) |
-| `$XDG_RUNTIME_DIR/ascii_eye_wallpaper_<pid>_<n>.shm` | triple-buffered shared framebuffer (removed on stop) |
+| `$XDG_RUNTIME_DIR/ascii-eye-rust-<pid>-<n>.shm` | triple-buffered shared framebuffer (removed on stop) |
+| `$XDG_RUNTIME_DIR/ascii-eye-layerhost-<pid>` | embedded helper extracted for this run (removed on stop) |
 | `~/.config/illogical-impulse/config.json` | end-4 only: background path switched to the transparent placeholder |
 
 ## Blood-red theme for end-4 / Hyprland
@@ -165,56 +179,62 @@ The theme script expects the standard end-4 paths (`~/.config/quickshell/ii`, `~
 ## Project layout
 
 ```text
-ascii_eye.py                          core eye engine + standalone pygame window
-ascii_eye_wallpaper.py                Hyprland layer-shell wallpaper renderer
+Cargo.toml, Cargo.lock, build.rs      Rust project; build.rs compiles and embeds layerhost
+build.sh                              cargo build --release + copy to ./ascii-eye
+src/main.rs                           CLI, --selftest, --snapshot
+src/eye.rs                            palette, veins, layout, simulation, renderer
+src/font.rs                           embedded Liberation font rasterizer + glyph tiles
+src/window.rs                         SDL2 window, HUD, hard 60 FPS limiter
+src/pointer.rs                        Hyprland / X11 global pointer pollers + pause watcher
+src/wallpaper.rs                      layer-shell wallpaper renderer using the embedded helper
+layerhost.c                           tiny wlr-layer-shell shared-memory helper (C)
+wlr-layer-shell-unstable-v1.xml       vendored protocol definition
 ascii_eye_wallpaper.sh                start / stop / restart / status / toggle
 ascii_eye_theme.py                    end-4 / Hyprland / GTK theme applier
-layerhost.c                           tiny wlr-layer-shell shared-memory host (C)
-build_layerhost.sh                    regenerates protocols and compiles layerhost
-wlr-layer-shell-unstable-v1.xml       vendored protocol definition
+assets/preview.png, bloodshot.png     README renders
+assets/fonts/                         Liberation Mono/Sans (SIL OFL 1.1) + LICENSE
 wallpaper_placeholder_transparent.png transparent 1x1 placeholder for quickshell:background
-tests/smoke_test.py                   headless checks for palette, layout, simulation, limiter
-assets/                               README preview renders
+
+# Legacy Python implementation and its tests (kept for reference / fallback):
+ascii_eye.py, ascii_eye_wallpaper.py, build_layerhost.sh, tests/smoke_test.py
 ```
 
-Build outputs (`layerhost`, `*-protocol.c`, `*-client-protocol.h`), `.venv/`, caches and logs are git-ignored.
+Rust build outputs (`target/`, `./ascii-eye`), legacy helper outputs (`layerhost`, generated protocol files), `.venv/`, caches and logs are git-ignored. After a fresh clone, `./build.sh` needs network access once for Cargo crates.
 
 ## Tests
+
+```bash
+./ascii-eye --selftest
+```
+
+The Rust self-test needs no display or compositor. It checks the red-family palette invariants, layout size, glyph tile cache dimensions, closed/narrow/normal/wide render paths, pupil approach/flee response, idle stare, the full click sequence and blink frequency, and prints a summary such as:
+
+```text
+OK palette=57 colours, grid=138x49, cells=3900, closed=265, cached=912, near=0.92, far=0.23, blood_after=0.46, blinks=15
+ALL RUST CORE SELF-TESTS PASSED
+```
+
+The legacy Python smoke suite still passes too:
 
 ```bash
 .venv/bin/python tests/smoke_test.py
 ```
 
-The smoke suite needs no display or compositor. It checks the palette invariants, glyph cache, closed/narrow/normal/wide render paths, pupil approach/flee response, idle stare, click sequence, blink statistics, the hard frame limiter and the other-Wayland fallback notice. A passing run on the development machine reported:
-
-```text
-PASS palette: 57 colours, 18 red-family eye colours, no orange
-PASS layout/atlas: 3900 cells, 265 seam cells, 912 cached glyphs (char, colour)
-PASS render: closed, narrow, normal and wide-open states draw without error
-PASS pupil/gaze: near 0.92, far 0.23; flee 0.92->0.41; idle stare 1.00->0.002
-PASS click/blinks: reopen 1.21x, blood 0.46 after 2.5 s, 15 blinks and 236 twitch frames in 45 s
-PASS frame limiter: no frame interval below 1/60 s
-PASS Wayland fallback notice: Wayland: in-window cursor tracking only - this compositor exposes no global pointer
-ALL SMOKE TESTS PASSED
-```
-
 ## Verified environment
 
-- pygame-ce 2.5.9, SDL 2.32.10, Python 3.12.16 (project `.venv`; core also tested earlier on Python 3.14.10)
-- Hyprland 0.57.2, Quickshell end-4 (`qs -c ii`), Wayland session, XWayland
-- eDP-1 at 1920×1080, 60.02 Hz, scale 1
-- Wallpaper debug run: layer `ascii-eye:wallpaper` at 1920×1080 on the background layer; ~59.3 FPS steady; zero-copy shared memory; global pointer samples from `hyprctl`
-- Window limiter: minimum frame interval 16.667 ms, never above 60 FPS
-- `py_compile` and `ruff --select F,E9` clean on all Python files
-
-The fullscreen-pause logic is unit-tested with synthetic Hyprland data; it has not been hand-verified against a real fullscreen game/video window.
+- Rust 1.100.0, Cargo 1.100.0, SDL2 2.32.76, gcc 16.2.1, Hyprland 0.57.2, Quickshell end-4 (`qs -c ii`)
+- eDP-1 at 1920×1080, 60.02 Hz, scale 1; binary `ascii-eye` 0.2.0, ~1.6 MB
+- `--selftest` passes; window mode tested live on Hyprland (pointer = Hyprland global) and under Xvfb (pointer = X11 global); wallpaper mode tested live with `ascii-eye:wallpaper` at 1920×1080 on the background layer
+- `py_compile`/`ruff --select F,E9` still clean for the Python helper/legacy files; `cargo build --release` warning-free
+- The fullscreen-pause logic is covered by synthetic Hyprland-data tests and mirrors the Python implementation; it has not been hand-verified against a real fullscreen game/video window.
 
 ## Limitations
 
-- Other Wayland compositors (Sway, GNOME, KDE, River, …) get **window-local** pointer tracking in window mode, with a HUD notice; the wallpaper itself is Hyprland-only because it is built on `wlr-layer-shell` + `hyprctl`.
+- Other Wayland compositors (Sway, GNOME, KDE, River, …) get **window-local** pointer tracking, with a HUD notice; the wallpaper is Hyprland-only because it is built on `wlr-layer-shell` + `hyprctl`.
 - Pointer mapping in wallpaper mode assumes scale-1 logical coordinates. Mixed-DPI multi-monitor setups are not verified yet.
 - The wallpaper does not receive mouse clicks; only window mode has the click reaction.
-- The eye is software-rendered from cached glyphs (no GPU glyph pipeline); GPU usage is limited to compositing the background surface, and frame output is capped below 60 FPS.
+- The binary links dynamically to the system SDL2 and libc; it is one executable file, not a static musl build. `--wallpaper` additionally extracts its embedded helper to `$XDG_RUNTIME_DIR` because a layer-shell client needs a separate Wayland connection per process.
+- The eye is software-rendered into a framebuffer; GPU use is limited to presenting the window texture or compositing the wallpaper surface, and frame output is capped below 60 FPS.
 
 ## Uninstall / revert
 
@@ -229,4 +249,4 @@ cd ~/ascii-eye
 
 ## License
 
-[The Unlicense](LICENSE) — public domain. Do whatever you want with it.
+[The Unlicense](LICENSE) — public domain. The embedded Liberation fonts are under the SIL Open Font License 1.1 (`assets/fonts/LICENSE`).

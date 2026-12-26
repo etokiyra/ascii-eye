@@ -1,0 +1,25 @@
+[package]
+name = "ascii-eye"
+version = "0.2.0"
+edition = "2021"
+description = "Blood-red ASCII eye: native window, Hyprland wallpaper and end-4 theme palette"
+license = "Unlicense"
+
+[[bin]]
+name = "ascii-eye"
+path = "src/main.rs"
+
+[dependencies]
+ab_glyph = "0.2.32"
+libc = "0.2"
+memmap2 = "0.9"
+sdl2 = "0.37"
+serde_json = "1"
+x11rb = "0.13"
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
+strip = true
+panic = "abort"

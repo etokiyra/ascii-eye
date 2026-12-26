@@ -6,7 +6,11 @@ __pycache__/
 .ruff_cache/
 .pytest_cache/
 
-# Native helper build outputs (regenerate with ./build_layerhost.sh)
+# Rust build outputs and the copied release binary
+/target/
+/ascii-eye
+
+# Legacy helper build outputs (regenerate with ./build_layerhost.sh)
 /layerhost
 /xdg-shell-client-protocol.h
 /xdg-shell-protocol.c
